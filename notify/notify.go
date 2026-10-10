@@ -22,16 +22,19 @@ import (
 
 // Event is one new thing.
 type Event struct {
-	Source  string    `json:"source"`           // the tool: mailtui, caltui, watui
-	Kind    string    `json:"kind"`             // mail, message, event, reminder
-	ID      string    `json:"id"`               // unique within the tool, so it is told once
-	Title   string    `json:"title"`            // a sentence to say for it alone
-	Short   string    `json:"short,omitempty"`  // a few words for a list: "from Sara about lunch"
-	Detail  string    `json:"detail,omitempty"` // more, for a summary
-	Account string    `json:"account,omitempty"`
-	At      time.Time `json:"at"`
-	Expires time.Time `json:"expires,omitempty"` // not worth telling after this
-	Urgent  bool      `json:"urgent,omitempty"`  // tell at once (a reminder)
+	Source   string    `json:"source"`           // the tool: mailtui, caltui, watui
+	Kind     string    `json:"kind"`             // mail, message, event, reminder
+	ID       string    `json:"id"`               // unique within the tool, so it is told once
+	Title    string    `json:"title"`            // a sentence to say for it alone
+	Short    string    `json:"short,omitempty"`  // a few words for a list: "from Sara about lunch"
+	Detail   string    `json:"detail,omitempty"` // more, for a summary
+	Account  string    `json:"account,omitempty"`
+	Sender   string    `json:"sender,omitempty"`   // who it is from: an address, a name
+	Known    bool      `json:"known,omitempty"`    // someone in the contacts, or written to before
+	Personal bool      `json:"personal,omitempty"` // written to the person (not a list, not a group)
+	At       time.Time `json:"at"`
+	Expires  time.Time `json:"expires,omitempty"` // not worth telling after this
+	Urgent   bool      `json:"urgent,omitempty"`  // tell at once (a reminder)
 }
 
 // ErrNoSusu: the setting is susu, and susu is not installed.
