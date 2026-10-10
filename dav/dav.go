@@ -180,7 +180,7 @@ func (c *Client) Do(ctx context.Context, method, ref string, headers map[string]
 
 func (c *Client) logf(format string, args ...any) {
 	if c.Debug != nil {
-		fmt.Fprintf(c.Debug, "caltui debug: "+format+"\n", args...)
+		fmt.Fprintf(c.Debug, "debug: "+format+"\n", args...)
 	}
 }
 
@@ -353,6 +353,11 @@ func (c *Client) Sync(ctx context.Context, cal string, token string) (SyncResult
 	if err != nil {
 		return SyncResult{}, err
 	}
+	if token == "" && resp.StatusCode == 400 {
+		// Google takes no sync without a token: list the collection and
+		// take the token from the listing; later syncs use it.
+		return c.listAll(ctx, cal)
+	}
 	if resp.StatusCode == 403 || resp.StatusCode == 409 || (resp.StatusCode == 400 && token != "") {
 		return SyncResult{}, ErrSyncToken
 	}
@@ -377,6 +382,35 @@ func (c *Client) Sync(ctx context.Context, cal string, token string) (SyncResult
 		if p, ok := r.OK(); ok {
 			res.Changed = append(res.Changed, Object{Href: href, ETag: p.ETag})
 		}
+	}
+	return res, nil
+}
+
+// listAll is a full sync by listing: every object with its etag, and the
+// collection's sync token.
+func (c *Client) listAll(ctx context.Context, cal string) (SyncResult, error) {
+	ms, err := c.Propfind(ctx, cal, "1", "<d:getetag/><d:sync-token/>")
+	if err != nil {
+		return SyncResult{}, err
+	}
+	res := SyncResult{}
+	calPath := PathOf(cal)
+	for _, r := range ms.Responses {
+		p, ok := r.OK()
+		if !ok {
+			continue
+		}
+		href, _ := ResolveAgainst(cal, r.Href)
+		if PathOf(href) == calPath {
+			res.Token = p.SyncToken
+			continue
+		}
+		if p.ETag != "" {
+			res.Changed = append(res.Changed, Object{Href: href, ETag: p.ETag})
+		}
+	}
+	if res.Token == "" {
+		return SyncResult{}, errors.New("the server gave no sync token for " + cal)
 	}
 	return res, nil
 }

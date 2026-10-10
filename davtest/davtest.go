@@ -29,6 +29,7 @@ type Server struct {
 	collections map[string]*collection
 	order       []string
 	RejectToken bool // the next sync-collection is refused (403)
+	NeedToken   bool // a sync-collection without a token is refused (400), as Google does
 }
 
 type collection struct {
@@ -134,8 +135,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(207)
 		fmt.Fprint(w, ms(b.String()))
 	case r.Method == "PROPFIND" && len(parts) == 2 && s.collections[parts[1]] != nil:
+		var b strings.Builder
+		b.WriteString(ok(r.URL.Path, `<cs:getctag>ct`+strconv.Itoa(s.version)+`</cs:getctag><d:sync-token>tk`+strconv.Itoa(s.version)+`</d:sync-token>`))
+		if r.Header.Get("Depth") == "1" {
+			for n, o := range s.collections[parts[1]].objects {
+				b.WriteString(ok(r.URL.Path+n, `<d:getetag>`+etag(o)+`</d:getetag>`))
+			}
+		}
 		w.WriteHeader(207)
-		fmt.Fprint(w, ms(ok(r.URL.Path, `<cs:getctag>ct`+strconv.Itoa(s.version)+`</cs:getctag><d:sync-token>tk`+strconv.Itoa(s.version)+`</d:sync-token>`)))
+		fmt.Fprint(w, ms(b.String()))
 	case r.Method == "REPORT" && strings.Contains(string(body), "sync-collection") && len(parts) == 2:
 		if s.RejectToken {
 			s.RejectToken = false
@@ -146,6 +154,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		since := -1
 		if m := regexp.MustCompile(`<d:sync-token>tk(\d+)</d:sync-token>`).FindStringSubmatch(string(body)); m != nil {
 			since, _ = strconv.Atoi(m[1])
+		}
+		if since < 0 && s.NeedToken {
+			w.WriteHeader(400)
+			return
 		}
 		var names []string
 		for n := range c.objects {

@@ -44,3 +44,21 @@ func TestFakeWithClient(t *testing.T) {
 		t.Fatalf("deleted: %+v", res2)
 	}
 }
+
+// A server that wants a token (Google) is first synced by listing.
+func TestFirstSyncByListing(t *testing.T) {
+	s := New(t, "u", "p")
+	s.NeedToken = true
+	s.AddCollection("card", "Contacts", "", true)
+	s.Put("card", "a.vcf", "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:A\r\nUID:a\r\nEND:VCARD\r\n")
+	c := dav.NewClient(s.URL+"/", "u", "p")
+	res, err := c.Sync(context.Background(), s.Href("card"), "")
+	if err != nil || len(res.Changed) != 1 || res.Token == "" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	s.Put("card", "b.vcf", "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:B\r\nUID:b\r\nEND:VCARD\r\n")
+	res2, err := c.Sync(context.Background(), s.Href("card"), res.Token)
+	if err != nil || len(res2.Changed) != 1 || !strings.HasSuffix(res2.Changed[0].Href, "b.vcf") {
+		t.Fatalf("then by token: %+v %v", res2, err)
+	}
+}
