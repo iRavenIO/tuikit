@@ -10,6 +10,7 @@ package approve
 import (
 	"encoding/json"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -28,8 +29,15 @@ type approval struct {
 }
 
 // Path is susu's approvals file: $SUSU_HOME, else $XDG_STATE_HOME/susu,
-// else ~/.local/state/susu.
+// else ~/.local/state/susu. For a tool run for an agent no environment
+// decides it (an agent could point it at a yes it wrote itself): it is the
+// user's own home from the password database.
 func Path() string {
+	if CallerIsAgent(os.Getpid()) {
+		if u, err := user.Current(); err == nil && u.HomeDir != "" {
+			return filepath.Join(u.HomeDir, ".local", "state", "susu", "approvals.json")
+		}
+	}
 	dir := os.Getenv("SUSU_HOME")
 	if dir == "" {
 		if d := os.Getenv("XDG_STATE_HOME"); d != "" {
@@ -124,6 +132,9 @@ func known(q string) bool {
 
 // find looks for a fresh yes that fits; with use it is used up.
 func find(fits func(question string) bool, use bool) bool {
+	if SelfIsAgent() {
+		return false // the agent user never holds Kousha's yes: the tool must run as him
+	}
 	unlock, err := lock()
 	if err != nil {
 		return false
@@ -157,10 +168,56 @@ func Has(to, text string) bool { return find(fitsMessage(to, text), false) }
 // Take uses up the fresh yes for this message; false when there is none.
 func Take(to, text string) bool { return find(fitsMessage(to, text), true) }
 
-// FromAgent reports whether a process, or one above it, is Claude Code or
-// runs for it (SUSU_FROM, CLAUDECODE in its environment): its sends and
-// changes need Kousha's yes.
+// AgentUser is the Unix user susu's Main and agents run as. A process of
+// that user is an agent by the kernel: a uid cannot be shed.
+const AgentUser = "susu-agent"
+
+// IsAgentUID reports whether uid is the agent user's (false when there is
+// no such user, or it is the caller's own: Kousha is never his agent).
+func IsAgentUID(uid int) bool {
+	u, err := user.Lookup(AgentUser)
+	if err != nil || uid < 0 {
+		return false
+	}
+	n, err := strconv.Atoi(u.Uid)
+	return err == nil && n > 0 && n == uid
+}
+
+// SelfIsAgent reports whether this process runs as the agent user.
+func SelfIsAgent() bool { return SelfAgent() }
+
+// CallerIsAgent and SelfAgent are FromAgent and the uid check. Tests (which
+// Claude Code itself runs, so they would count as an agent) replace them in
+// their TestMain, so a test never reaches Kousha's real approvals file.
+var (
+	CallerIsAgent = FromAgent
+	SelfAgent     = func() bool { return IsAgentUID(os.Getuid()) }
+)
+
+func uidOf(pid int) int {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		return -1
+	}
+	for _, l := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(l, "Uid:"); ok {
+			if f := strings.Fields(rest); len(f) > 0 {
+				if n, err := strconv.Atoi(f[0]); err == nil {
+					return n
+				}
+			}
+		}
+	}
+	return -1
+}
+
+// FromAgent reports whether a process is the agent user's, or it or one
+// above it is Claude Code or runs for it (SUSU_FROM, CLAUDECODE in its
+// environment): its sends and changes need Kousha's yes.
 func FromAgent(pid int) bool {
+	if IsAgentUID(uidOf(pid)) {
+		return true // the agent user's: whatever ran it, whatever env it dropped
+	}
 	for i := 0; i < 40 && pid > 1; i++ {
 		if comm, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm"); err == nil && strings.TrimSpace(string(comm)) == "claude" {
 			return true

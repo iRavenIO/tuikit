@@ -157,3 +157,36 @@ func TestAction(t *testing.T) {
 		t.Fatal("a contact yes is for that contact change only")
 	}
 }
+
+// A tool run for an agent reads Kousha's yes only from his own home: an
+// environment that points elsewhere (a forged approvals file) is ignored.
+func TestPathIgnoresTheEnvironmentForAnAgent(t *testing.T) {
+	forged := t.TempDir()
+	t.Setenv("SUSU_HOME", forged)
+	CallerIsAgent = func(int) bool { return true } // this tool runs for an agent
+	defer func() { CallerIsAgent = func(int) bool { return false } }()
+	if p := Path(); strings.HasPrefix(p, forged) {
+		t.Fatalf("an agent's tool must not take the yes from %s", p)
+	}
+}
+
+// The agent user never holds a yes: its tool must run as Kousha.
+func TestTheAgentUserHoldsNoYes(t *testing.T) {
+	t.Setenv("SUSU_HOME", t.TempDir())
+	if err := Add("Send to Sara on WhatsApp: hi?"); err != nil {
+		t.Fatal(err)
+	}
+	SelfAgent = func() bool { return true }
+	defer func() { SelfAgent = func() bool { return false } }()
+	if Has("Sara", "hi") || Take("Sara", "hi") {
+		t.Fatal("a yes was used by the agent user")
+	}
+}
+
+// Claude Code runs these tests: as an agent, Path would leave SUSU_HOME for
+// the real home. The tests always run as Kousha unless one says otherwise.
+func TestMain(m *testing.M) {
+	CallerIsAgent = func(int) bool { return false }
+	SelfAgent = func() bool { return false }
+	os.Exit(m.Run())
+}
