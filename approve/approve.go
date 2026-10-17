@@ -50,16 +50,22 @@ func Path() string {
 }
 
 var (
-	sendRe = regexp.MustCompile(`(?s)^\s*Send to (.+?) on [^:]+:\s*(.*?)\??\s*$`)
+	sendRe = regexp.MustCompile(`(?s)^\s*Send to (.+?) on ([^:]+):\s*(.*?)\??\s*$`)
 )
 
 // Parse reads who and what a message question approves (a mail has its own
 // form, ParseMail).
 func Parse(q string) (to, text string, ok bool) {
+	to, _, text, ok = ParseOn(q)
+	return to, text, ok
+}
+
+// ParseOn is Parse with the service the message was approved on.
+func ParseOn(q string) (to, service, text string, ok bool) {
 	if m := sendRe.FindStringSubmatch(q); m != nil {
-		return m[1], m[2], true
+		return m[1], strings.TrimSpace(m[2]), m[3], true
 	}
-	return "", "", false
+	return "", "", "", false
 }
 
 // Normalize compares texts without their spacing, case or outer quotes.
@@ -145,7 +151,9 @@ func find(fits func(question string) bool, use bool) bool {
 		if fits(a.Text) {
 			if use {
 				as[i].Used = true
-				_ = save(as)
+				if save(as) != nil {
+					return false // not marked used: it could be used again, so it is not used at all
+				}
 			}
 			return true
 		}
@@ -166,7 +174,25 @@ func fitsMessage(to, text string) func(string) bool {
 func Has(to, text string) bool { return find(fitsMessage(to, text), false) }
 
 // Take uses up the fresh yes for this message; false when there is none.
+// It does not look at the service: a tool that knows it uses TakeOn.
 func Take(to, text string) bool { return find(fitsMessage(to, text), true) }
+
+func fitsMessageOn(to, service, text string) func(string) bool {
+	return func(q string) bool {
+		ato, aservice, atext, ok := ParseOn(q)
+		// a yes for WhatsApp is not a yes for Telegram
+		return ok && Normalize(service) != "" && Normalize(aservice) == Normalize(service) &&
+			Normalize(text) != "" && Normalize(atext) == Normalize(text) && Normalize(ato) == Normalize(to)
+	}
+}
+
+// HasOn reports whether a fresh yes covers this message to a person on
+// this service, without using it up.
+func HasOn(to, service, text string) bool { return find(fitsMessageOn(to, service, text), false) }
+
+// TakeOn uses up the fresh yes for this message to a person on this
+// service; false when there is none (a yes on another service is none).
+func TakeOn(to, service, text string) bool { return find(fitsMessageOn(to, service, text), true) }
 
 // AgentUser is the Unix user susu's Main and agents run as. A process of
 // that user is an agent by the kernel: a uid cannot be shed.

@@ -190,3 +190,22 @@ func TestMain(m *testing.M) {
 	SelfAgent = func() bool { return false }
 	os.Exit(m.Run())
 }
+
+// A yes holds on the service it was given for, and one that cannot be
+// marked used is not used.
+func TestTakeOnBindsTheService(t *testing.T) {
+	t.Setenv("SUSU_HOME", t.TempDir())
+	Add("Send to Sara on WhatsApp: see you at one?")
+	if TakeOn("Sara", "Telegram", "see you at one") || HasOn("Sara", "", "see you at one") {
+		t.Fatal("a yes for WhatsApp is not a yes for Telegram, nor for no service")
+	}
+	if !TakeOn("sara", "whatsapp", "See you at one") || TakeOn("Sara", "WhatsApp", "see you at one") {
+		t.Fatal("once, on its own service")
+	}
+	Add("Send to Bob on Signal: ok?")
+	os.Chmod(filepath.Dir(Path()), 0o500) // it cannot be written: not marked used
+	defer os.Chmod(filepath.Dir(Path()), 0o700)
+	if TakeOn("Bob", "Signal", "ok") {
+		t.Fatal("a yes that could not be marked used was used")
+	}
+}
