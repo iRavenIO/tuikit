@@ -11,7 +11,7 @@ import (
 )
 
 // A change a tool makes for an agent (moving or deleting mail, adding or
-// changing a calendar event, ignoring a chat) needs Kousha's yes to the
+// changing a calendar event or a contact, ignoring a chat) needs Kousha's yes to the
 // exact change. The question is a summary he can read and, after it, the
 // keys that make it exact:
 //
@@ -30,12 +30,18 @@ const (
 	KindCalEdit    = "cal-edit"
 	KindCalDelete  = "cal-delete"
 	KindChatIgnore = "chat-ignore"
+	KindConAdd     = "contact-add"
+	KindConEdit    = "contact-edit"
+	KindConDelete  = "contact-delete"
 )
 
 var kindPrefixes = []struct{ prefix, kind string }{
 	{"Delete calendar event", KindCalDelete},
 	{"Change calendar event", KindCalEdit},
 	{"Add to calendar", KindCalAdd},
+	{"Delete contact", KindConDelete},
+	{"Change contact", KindConEdit},
+	{"Add contact", KindConAdd},
 	{"Move ", KindMailMove},
 	{"Archive ", KindMailMove},
 	{"Delete ", KindMailDelete},

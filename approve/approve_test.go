@@ -141,4 +141,19 @@ func TestAction(t *testing.T) {
 	if !TakeAction(c) {
 		t.Fatal(c.Question())
 	}
+	// a contact's delete is not a mail's
+	d := Action{Kind: KindConDelete, Summary: "Delete contact 'Ali Ahmadi'", Keys: []string{"contact=ab12cd34"}}
+	if b, ok := ParseAction(d.Question()); !ok || b.Kind != KindConDelete {
+		t.Fatalf("%q read as %+v", d.Question(), b)
+	}
+	for q, kind := range map[string]string{"Add contact 'Ali' to iCloud [contact=x]?": KindConAdd,
+		"Change contact 'Ali' [contact=x to=y]?": KindConEdit, "Delete 2 mails [a b]?": KindMailDelete} {
+		if b, ok := ParseAction(q); !ok || b.Kind != kind {
+			t.Errorf("%q read as %+v", q, b)
+		}
+	}
+	Add(d.Question())
+	if TakeAction(Action{Kind: KindMailDelete, Keys: []string{"contact=ab12cd34"}}) || !TakeAction(d) {
+		t.Fatal("a contact yes is for that contact change only")
+	}
 }
