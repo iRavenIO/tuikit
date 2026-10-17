@@ -1,9 +1,10 @@
-// Package approve is Kousha's yes for a send. susu keeps each yes he gives
-// in its window to a send question ("Send to NAME on SERVICE: TEXT?", or
-// "Send by mail to NAME: TEXT?") for a short while, in its state folder.
-// A tool that sends (msgtui, mailtui) asks Take before it sends for a
-// Claude Code agent: without a fresh yes for that recipient and that exact
-// text, nothing goes out. Each yes is good for one send.
+// Package approve is Kousha's yes for a send or a change. susu keeps each
+// yes he gives in its window to a send question ("Send to NAME on SERVICE:
+// TEXT?", a mail, see Mail) or an action question (see Action) for a short
+// while, in its state folder. A tool that sends or changes something
+// (msgtui, mailtui, caltui) asks Take before it does so for a Claude Code
+// agent: without a fresh yes for that exact thing, nothing happens. Each
+// yes is good for once.
 package approve
 
 import (
@@ -42,18 +43,15 @@ func Path() string {
 
 var (
 	sendRe = regexp.MustCompile(`(?s)^\s*Send to (.+?) on [^:]+:\s*(.*?)\??\s*$`)
-	mailRe = regexp.MustCompile(`(?s)^\s*Send by mail to (.+?):\s*(.*?)\??\s*$`)
 )
 
-// Parse reads who and what a send question approves.
-func Parse(q string) (to, text string, mail, ok bool) {
+// Parse reads who and what a message question approves (a mail has its own
+// form, ParseMail).
+func Parse(q string) (to, text string, ok bool) {
 	if m := sendRe.FindStringSubmatch(q); m != nil {
-		return m[1], m[2], false, true
+		return m[1], m[2], true
 	}
-	if m := mailRe.FindStringSubmatch(q); m != nil {
-		return m[1], m[2], true, true
-	}
-	return "", "", false, false
+	return "", "", false
 }
 
 // Normalize compares texts without their spacing, case or outer quotes.
@@ -99,10 +97,10 @@ func save(as []approval) error {
 	return os.Rename(tmp, Path())
 }
 
-// Add keeps a yes Kousha gave to a send question (susu's broker calls it;
-// other questions approve nothing).
+// Add keeps a yes Kousha gave to a send or action question (susu's broker
+// calls it; other questions approve nothing).
 func Add(question string) error {
-	if _, _, _, ok := Parse(question); !ok {
+	if !known(question) {
 		return nil
 	}
 	unlock, err := lock()
@@ -113,32 +111,19 @@ func Add(question string) error {
 	return save(append(load(), approval{At: time.Now(), Text: question}))
 }
 
-func matches(a approval, to, text string, mail bool) bool {
-	ato, atext, amail, ok := Parse(a.Text)
-	if !ok || amail != mail || Normalize(text) == "" || Normalize(atext) != Normalize(text) {
-		return false
+func known(q string) bool {
+	if _, _, ok := Parse(q); ok {
+		return true
 	}
-	return mail || Normalize(ato) == Normalize(to) // a message goes to the one he said yes for
+	if _, ok := ParseMail(q); ok {
+		return true
+	}
+	_, ok := ParseAction(q)
+	return ok
 }
 
-// Has reports whether a fresh yes covers this send, without using it up
-// (a guard in front of the tool).
-func Has(to, text string, mail bool) bool {
-	unlock, err := lock()
-	if err != nil {
-		return false
-	}
-	defer unlock()
-	for _, a := range load() {
-		if matches(a, to, text, mail) {
-			return true
-		}
-	}
-	return false
-}
-
-// Take uses up the fresh yes for this send; false when there is none.
-func Take(to, text string, mail bool) bool {
+// find looks for a fresh yes that fits; with use it is used up.
+func find(fits func(question string) bool, use bool) bool {
 	unlock, err := lock()
 	if err != nil {
 		return false
@@ -146,18 +131,35 @@ func Take(to, text string, mail bool) bool {
 	defer unlock()
 	as := load()
 	for i, a := range as {
-		if matches(a, to, text, mail) {
-			as[i].Used = true
-			_ = save(as)
+		if fits(a.Text) {
+			if use {
+				as[i].Used = true
+				_ = save(as)
+			}
 			return true
 		}
 	}
 	return false
 }
 
+func fitsMessage(to, text string) func(string) bool {
+	return func(q string) bool {
+		ato, atext, ok := Parse(q)
+		// a message goes to the one he said yes for
+		return ok && Normalize(text) != "" && Normalize(atext) == Normalize(text) && Normalize(ato) == Normalize(to)
+	}
+}
+
+// Has reports whether a fresh yes covers this message to a person, without
+// using it up (a guard in front of the tool).
+func Has(to, text string) bool { return find(fitsMessage(to, text), false) }
+
+// Take uses up the fresh yes for this message; false when there is none.
+func Take(to, text string) bool { return find(fitsMessage(to, text), true) }
+
 // FromAgent reports whether a process, or one above it, is Claude Code or
-// runs for it (SUSU_FROM, CLAUDECODE in its environment): its sends need
-// Kousha's yes.
+// runs for it (SUSU_FROM, CLAUDECODE in its environment): its sends and
+// changes need Kousha's yes.
 func FromAgent(pid int) bool {
 	for i := 0; i < 40 && pid > 1; i++ {
 		if comm, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm"); err == nil && strings.TrimSpace(string(comm)) == "claude" {
