@@ -77,9 +77,9 @@ func TestMail(t *testing.T) {
 
 func TestMailPass(t *testing.T) {
 	t.Setenv("SUSU_HOME", t.TempDir())
-	f := Mail{Verb: MailForward, Ref: "1a2b3c4d", From: "Bob", Subject: "Re: Lunch (1pm)", To: []string{"carol@y.com"}, Cc: []string{"dan@y.com"}, Text: "FYI: see below"}
+	f := Mail{Verb: MailForward, Ref: "1a2b3c4d5e", From: "Bob", Subject: "Re: Lunch (1pm)", To: []string{"carol@y.com"}, Cc: []string{"dan@y.com"}, Text: "FYI: see below"}
 	q := f.Question()
-	if !strings.HasPrefix(q, "Forward Bob's mail 'Re - Lunch [1pm]' (1a2b3c4d) to carol@y.com; cc dan@y.com: ") {
+	if !strings.HasPrefix(q, "Forward Bob's mail 'Re - Lunch [1pm]' (1a2b3c4d5e) to carol@y.com; cc dan@y.com: ") {
 		t.Fatal(q)
 	}
 	Add(q)
@@ -89,12 +89,11 @@ func TestMailPass(t *testing.T) {
 		t.Fatal("a forward yes is not a reply yes")
 	}
 	r = f
-	r.Ref = "ffff0000"
+	r.Ref = "ffff000011"
 	if HasMail(r) {
 		t.Fatal("another mail")
 	}
 	r = f
-	r.Ref = "1a2b" // short form
 	r.To = []string{"evil@y.com"}
 	if HasMail(r) {
 		t.Fatal("another recipient")
@@ -103,6 +102,15 @@ func TestMailPass(t *testing.T) {
 	if !HasMail(r) {
 		t.Fatal("a guard that does not know the recipients yet")
 	}
+	r.Ref = "1a2b" // the start of an ID could name another mail
+	if HasMail(r) {
+		t.Fatal("a short form names no mail")
+	}
+	r = f
+	r.Subject = "Salaries 2026"
+	if HasMail(r) {
+		t.Fatal("another mail's subject")
+	}
 	if !TakeMail(f) {
 		t.Fatal("the exact forward")
 	}
@@ -110,24 +118,27 @@ func TestMailPass(t *testing.T) {
 
 func TestAction(t *testing.T) {
 	t.Setenv("SUSU_HOME", t.TempDir())
-	a := Action{Kind: KindMailMove, Summary: "Move 2 mails (Lunch from Bob) to Archive", Keys: []string{"1a2b3c4d", "5e6f7a8b", "to=archive"}}
+	a := Action{Kind: KindMailMove, Summary: "Move 2 mails (Lunch from Bob) to Archive", Keys: []string{"1a2b3c4d5e", "5e6f7a8b9c", "to=archive"}}
 	if TakeAction(a) {
 		t.Fatal("no yes, no change")
 	}
 	Add(a.Question())
 	Add("Delete the cache?")
 	b := a
-	b.Keys = []string{"1a2b3c4d", "5e6f7a8b", "to=trash"}
+	b.Keys = []string{"1a2b3c4d5e", "5e6f7a8b9c", "to=trash"}
 	if HasAction(b) {
 		t.Fatal("another target")
 	}
-	b.Keys = []string{"1a2b3c4d", "to=archive"}
+	b.Keys = []string{"1a2b3c4d5e", "to=archive"}
 	if HasAction(b) {
 		t.Fatal("fewer mails is another change")
 	}
-	g := Action{Kind: KindMailMove, Loose: true, Keys: []string{"1a2b", "to=archive"}}
+	g := Action{Kind: KindMailMove, Loose: true, Keys: []string{"1a2b3c4d5e", "to=archive"}}
 	if !HasAction(g) {
 		t.Fatal("the guard looks")
+	}
+	if HasAction(Action{Kind: KindMailMove, Loose: true, Keys: []string{"1a2b", "to=archive"}}) {
+		t.Fatal("the start of an ID names no mail")
 	}
 	g.Kind = KindMailDelete
 	if HasAction(g) {

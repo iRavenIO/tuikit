@@ -40,7 +40,7 @@ type Mail struct {
 
 var (
 	mailRe = regexp.MustCompile(`(?s)^\s*Send by mail to ` + mailTail)
-	passRe = regexp.MustCompile(`(?s)^\s*(Reply to|Forward) (.*?)'s mail '(.*)' \(([0-9A-Za-z]{4,})\) to ` + mailTail)
+	passRe = regexp.MustCompile(`(?s)^\s*(Reply to|Forward) (.*?)'s mail '(.*)' \(([0-9A-Za-z]{10,})\) to ` + mailTail)
 )
 
 // mailTail is the part after "to " in every mail question.
@@ -81,15 +81,16 @@ func emails(list []string) []string {
 	return out
 }
 
-// FileLabel names an attachment with the start of its checksum, so a file
-// swapped after the yes is another file: "report.pdf (3fa9c1d2)".
+// FileLabel names an attachment with the start of its checksum (64 bits,
+// too many to forge a match), so a file swapped after the yes is another
+// file: "report.pdf (3fa9c1d2e4b5a697)".
 func FileLabel(path string) string {
 	name := strings.NewReplacer(",", "_", ";", "_", ":", "_", "(", "_", ")", "_").Replace(filepath.Base(path))
 	sum := "unreadable"
 	if f, err := os.Open(path); err == nil {
 		h := sha256.New()
 		if _, err := io.Copy(h, f); err == nil {
-			sum = hex.EncodeToString(h.Sum(nil))[:8]
+			sum = hex.EncodeToString(h.Sum(nil))[:16]
 		}
 		f.Close()
 	}
@@ -162,10 +163,15 @@ func sameList(a, b []string) bool {
 	return true
 }
 
-// sameID: two IDs of one mail, either may be the short form.
+// IDLen is the length of a mail's short ID (mailtui's): a yes names one
+// mail by its whole short ID, never by the start of it (four characters
+// could name another mail).
+const IDLen = 10
+
+// sameID: two IDs of one mail: the whole short ID, or a longer form of it.
 func sameID(a, b string) bool {
 	a, b = strings.ToLower(a), strings.ToLower(b)
-	return len(a) >= 4 && len(b) >= 4 && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
+	return len(a) >= IDLen && len(b) >= IDLen && a[:IDLen] == b[:IDLen]
 }
 
 func (m Mail) fits(q string) bool {
@@ -178,6 +184,9 @@ func (m Mail) fits(q string) bool {
 	}
 	if m.Loose {
 		return true
+	}
+	if m.Verb != MailSend && m.Subject != "" && Normalize(plain(m.Subject)) != Normalize(a.Subject) {
+		return false // the mail he said yes to answering is the one with that subject
 	}
 	files := append([]string{}, m.Files...)
 	sort.Strings(files)
