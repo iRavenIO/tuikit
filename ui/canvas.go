@@ -23,7 +23,8 @@ type Style struct {
 type Cell struct {
 	R    rune
 	St   Style
-	wide bool // the right half of a wide character: not printed
+	Comb []rune // combining marks on R: Persian harakat, an accent
+	wide bool   // the right half of a wide character: not printed
 }
 
 type ColorMode int
@@ -74,32 +75,31 @@ func (cv *Canvas) Set(x, y int, r rune, st Style) {
 	}
 }
 
-// text writes s from x, cut to max cells with an ellipsis, and returns the
-// cells used. Right-to-left text (Persian) is shaped and put in visual
-// order first.
-func (cv *Canvas) Text(x, y int, s string, st Style, max int) int {
-	if max <= 0 {
-		return 0
+// Comb puts a combining mark on what is already in a cell, instead of in a
+// cell of its own: it has no width, so it would otherwise be lost.
+func (cv *Canvas) Comb(x, y int, r rune) {
+	if !cv.In(x, y) {
+		return
 	}
-	s = strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' || r == '\r' {
-			return ' '
-		}
-		if r < 0x20 || r == 0x7f {
-			return -1
-		}
-		return r
-	}, s)
-	if runewidth.StringWidth(s) > max {
-		s = runewidth.Truncate(s, max, "…")
+	c := cv.At(x, y)
+	if c.wide && x > 0 {
+		c = cv.At(x-1, y)
 	}
-	if HasRTL(s) {
-		s = Visual(s)
-	}
+	c.Comb = append(c.Comb, r)
+}
+
+// Draw puts an already laid-out line (see Layout) on the canvas from x, at
+// most max cells, and returns the cells used. Text that has been laid out
+// must go through here, not through Text, which would lay it out a second
+// time.
+func (cv *Canvas) Draw(x, y int, drawn string, st Style, max int) int {
 	used := 0
-	for _, r := range s {
+	for _, r := range drawn {
 		w := runewidth.RuneWidth(r)
 		if w == 0 {
+			if used > 0 {
+				cv.Comb(x+used-1, y, r)
+			}
 			continue
 		}
 		if used+w > max {
@@ -111,10 +111,53 @@ func (cv *Canvas) Text(x, y int, s string, st Style, max int) int {
 	return used
 }
 
-// textRight writes s so it ends just before x+w.
+// cleanControl is s with the control characters taken out, tabs and
+// newlines as spaces.
+func cleanControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || r == '\r' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// Text writes s from x, cut to max cells with an ellipsis, and returns the
+// cells used. Right-to-left text (Persian) is joined and put in reading
+// order first, and both the cut and the width are measured on what that
+// draws.
+func (cv *Canvas) Text(x, y int, s string, st Style, max int) int {
+	if max <= 0 {
+		return 0
+	}
+	drawn, _ := fit(cleanControl(s), max)
+	return cv.Draw(x, y, drawn, st, max)
+}
+
+// TextRight writes s so it ends just before x+w.
 func (cv *Canvas) TextRight(x, y, w int, s string, st Style) {
-	sw := min(runewidth.StringWidth(s), w)
-	cv.Text(x+w-sw, y, s, st, sw)
+	drawn, used := fit(cleanControl(s), w)
+	cv.Draw(x+w-used, y, drawn, st, used)
+}
+
+// fit is Fit without the column map, for drawing alone. Nearly every line
+// of a window has nothing right-to-left in it, and those cost no more than
+// a measure and a cut.
+func fit(s string, w int) (drawn string, width int) {
+	if w <= 0 {
+		return "", 0
+	}
+	if !HasRTL(s) {
+		if runewidth.StringWidth(s) > w {
+			s = runewidth.Truncate(s, w, "…")
+		}
+		return s, runewidth.StringWidth(s)
+	}
+	l := Fit(s, w)
+	return l.Drawn, l.Width
 }
 
 // fill paints a rectangle with spaces in st.
@@ -171,6 +214,9 @@ func (cv *Canvas) Render(mode ColorMode) string {
 				cur = c.St
 			}
 			b.WriteRune(c.R)
+			for _, m := range c.Comb {
+				b.WriteRune(m)
+			}
 		}
 		if mode != ColorsOff && cur != (Style{}) {
 			b.WriteString("\x1b[0m")
