@@ -220,60 +220,51 @@ var (
 	SelfAgent     = func() bool { return IsAgentUID(os.Getuid()) }
 )
 
-func uidOf(pid int) int {
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
-	if err != nil {
-		return -1
-	}
-	for _, l := range strings.Split(string(data), "\n") {
-		if rest, ok := strings.CutPrefix(l, "Uid:"); ok {
-			if f := strings.Fields(rest); len(f) > 0 {
-				if n, err := strconv.Atoi(f[0]); err == nil {
-					return n
-				}
-			}
-		}
-	}
-	return -1
-}
-
 // FromAgent reports whether a process is the agent user's, or it or one
 // above it is Claude Code or runs for it (SUSU_FROM, CLAUDECODE in its
 // environment): its sends and changes need Kousha's yes.
-func FromAgent(pid int) bool {
-	if IsAgentUID(uidOf(pid)) {
+func FromAgent(pid int) bool { return fromAgent(pid, systemProcs) }
+
+// procs is how the walk reads a process. Each read says whether it
+// worked: a process of another user, or a hardened one, may refuse.
+type procs struct {
+	uid    func(pid int) int              // the user id, -1 when unknown
+	name   func(pid int) (string, bool)   // the command name
+	env    func(pid int) ([]string, bool) // KEY=VALUE entries
+	parent func(pid int) int              // 0 when unknown
+}
+
+// systemProcs reads the running system (procs_linux.go, procs_darwin.go).
+var systemProcs = procs{uid: procUID, name: procName, env: procEnv, parent: procParent}
+
+// maxSteps is how far up the walk goes.
+const maxSteps = 40
+
+// fromAgent walks from pid up. A step whose environment cannot be read is
+// unknown, not an agent: the walk goes on up. Counting it as an agent
+// would make every process under a root-owned parent (login, sshd) an
+// agent, and the owner's own shell with it.
+func fromAgent(pid int, p procs) bool {
+	if IsAgentUID(p.uid(pid)) {
 		return true // the agent user's: whatever ran it, whatever env it dropped
 	}
-	for i := 0; i < 40 && pid > 1; i++ {
-		if comm, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm"); err == nil && strings.TrimSpace(string(comm)) == "claude" {
+	for i := 0; i < maxSteps && pid > 1; i++ {
+		if name, ok := p.name(pid); ok && name == "claude" {
 			return true
 		}
-		if env, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ"); err == nil {
-			for _, kv := range strings.Split(string(env), "\x00") {
-				if strings.HasPrefix(kv, "SUSU_FROM=") || strings.HasPrefix(kv, "CLAUDECODE=") {
-					return true
-				}
-			}
+		if env, ok := p.env(pid); ok && hasAgentMark(env) {
+			return true
 		}
-		pid = parent(pid)
+		pid = p.parent(pid)
 	}
 	return false
 }
 
-func parent(pid int) int {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return 0
+func hasAgentMark(env []string) bool {
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "SUSU_FROM=") || strings.HasPrefix(kv, "CLAUDECODE=") {
+			return true
+		}
 	}
-	s := string(b)
-	i := strings.LastIndexByte(s, ')')
-	if i < 0 {
-		return 0
-	}
-	f := strings.Fields(s[i+1:])
-	if len(f) < 2 {
-		return 0
-	}
-	p, _ := strconv.Atoi(f[1])
-	return p
+	return false
 }
